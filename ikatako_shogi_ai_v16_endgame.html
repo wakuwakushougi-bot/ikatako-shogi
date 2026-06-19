@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>イカタコ将棋 AI練習版 v8</title>
+<style>
+body{font-family:"Yu Gothic",sans-serif;margin:18px;background:#fff}
+button{font-size:18px;padding:8px 14px;margin:4px}
+#stage{display:grid;grid-template-columns:210px 430px 210px;grid-template-rows:130px 1fr 130px;gap:10px 16px;align-items:center;margin-top:10px}
+#board{grid-row:1/4;grid-column:2;display:grid;grid-template-columns:repeat(5,86px);grid-template-rows:repeat(6,86px);width:430px;border:3px solid #222}
+.cell{border:1px solid #333;position:relative;background:#f7f0d8}
+.cell.enemy{background:#dff2ff}.cell.self{background:#ead8ff}
+.coord{position:absolute;top:2px;left:3px;font-size:13px;color:#444}
+.piece{width:68px;height:68px;margin:10px auto 0;position:relative;cursor:pointer;user-select:none}
+.holdPiece{width:56px;height:56px;position:relative;display:inline-block;margin:3px;cursor:pointer}
+.hat{position:absolute;left:18px;top:16px;width:32px;height:30px;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:18px;background:white;border:2px solid #222;z-index:3}
+.holdPiece .hat{left:14px;top:13px;width:28px;height:25px;font-size:15px}
+.prom .hat{background:#ffe08a}
+.tako .hat{border-radius:50%}
+.ika .hat{clip-path:polygon(50% 0%,0% 100%,100% 100%);padding-top:8px}
+.ika{transform:rotate(180deg)}
+.ika .hat span{display:inline-block;transform:rotate(180deg)}
+.leg{position:absolute;left:32px;top:32px;width:4px;height:29px;background:#111;transform-origin:2px 0;z-index:1}
+.holdPiece .leg{left:28px;top:28px;height:22px}
+.d0{transform:rotate(0deg)}.d45{transform:rotate(45deg)}.d90{transform:rotate(90deg)}.d135{transform:rotate(135deg)}
+.d180{transform:rotate(180deg)}.d225{transform:rotate(225deg)}.d270{transform:rotate(270deg)}.d315{transform:rotate(315deg)}
+.selected{outline:4px solid #f00}.move{box-shadow:inset 0 0 0 5px #2b8a3e}
+.komadai{width:190px;height:116px;border:4px solid #8b5a2b;background:linear-gradient(#e8c78d,#c99345);box-shadow:3px 3px 0 #6d421d;position:relative;padding:8px;display:flex;align-content:flex-start;flex-wrap:wrap}
+#ikaDai{grid-column:1;grid-row:1}
+#takoDai{grid-column:3;grid-row:3}
+.daiTitle{position:absolute;top:-28px;left:0;font-weight:bold;font-size:18px}
+.empty{color:#6b4a21;font-size:15px;margin:36px auto}
+.active{outline:4px solid #f00}
+#msg{font-size:18px;border:1px solid #aaa;width:660px;min-height:54px;padding:12px;margin-top:12px}
+.small{font-size:13px;color:#555;margin-top:8px}
+</style>
+</head>
+<body>
+<button onclick="resetGame()">最初から</button>
+<button onclick="speechSynthesis.resume();speak(statusText)">もう一回読む</button>
+<div id="turn"></div>
+
+<div id="stage">
+  <div id="board"></div>
+  <div id="ikaDai" class="komadai"></div>
+  <div id="takoDai" class="komadai"></div>
+</div>
+
+<div id="msg">よろしくお願いします。</div>
+<div class="small">座標：右上が11。左へ21、31、41、51。下へ12〜16。あなたはタコ。イカはAI。</div>
+
+<script>
+const W=5,H=6;
+const names={king:'王',gold:'金',silver:'銀',pawn:'歩'};
+let board=[],turn='tako',selected=null,legal=[],dropIndex=null,statusText='';
+let hands={tako:[],ika:[]};
+
+function initBoard(){
+ board=Array.from({length:H},()=>Array(W).fill(null));
+ ['silver','gold','king','gold','silver'].forEach((t,x)=>board[0][x]={team:'ika',type:t,prom:false});
+ [1,2,3].forEach(x=>board[2][x]={team:'ika',type:'pawn',prom:false});
+ ['silver','gold','king','gold','silver'].forEach((t,x)=>board[5][x]={team:'tako',type:t,prom:false});
+ [1,2,3].forEach(x=>board[3][x]={team:'tako',type:'pawn',prom:false});
+ hands={tako:[],ika:[]};turn='tako';selected=null;legal=[];dropIndex=null;
+}
+function coordView(x,y){return String(5-x)+String(y+1)}
+function coordReadKifu(x,y){
+ const a=['','いち','にー','さん','よん','ごー'][5-x];
+ const b=['','いち','にー','さん','よん','ごー','ろく'][y+1];
+ return a+b;
+}
+function kifuTeam(t){return t==='tako'?'タコ':'イカ'}
+function kifuPiece(p){
+ if(p.prom&&p.type==='pawn')return'ときん';
+ if(p.prom&&p.type==='silver')return'なりぎん';
+ if(p.type==='pawn')return'ふ';
+ if(p.type==='silver')return'ぎん';
+ if(p.type==='gold')return'きん';
+ if(p.type==='king')return'おう';
+ return '';
+}
+function coordRead(x,y){
+ const a=['','いち','にー','さん','よん','ごー'][5-x];
+ const b=['','いち','にー','さん','よん','ごー','ろく'][y+1];
+ return a+b;
+}
+function pieceRead(p){
+ if(p.prom&&p.type==='pawn')return'ときん';
+ if(p.prom&&p.type==='silver')return'なりぎん';
+ if(p.type==='pawn')return'ふ';
+ if(p.type==='silver')return'ぎん';
+ if(p.type==='gold')return'きん';
+ if(p.type==='king')return'おう';
+ return names[p.type];
+}
+function pieceName(p){if(p.prom&&p.type==='pawn')return'と金';if(p.prom&&p.type==='silver')return'成り銀';return names[p.type]}
+function forward(team){return team==='tako'?-1:1}
+function dirs(p){
+ const f=forward(p.team), gold=[[0,f],[-1,f],[1,f],[-1,0],[1,0],[0,-f]];
+ if(p.type==='king')return[[0,-1],[1,-1],[-1,-1],[1,0],[-1,0],[0,1],[1,1],[-1,1]];
+ if(p.type==='gold'||p.prom)return gold;
+ if(p.type==='silver')return[[0,f],[-1,f],[1,f],[-1,-f],[1,-f]];
+ if(p.type==='pawn')return[[0,f]];
+ return[];
+}
+function legAngles(p){
+ if(p.type==='king')return[0,45,90,135,180,225,270,315];
+ if(p.type==='gold'||p.prom)return[180,225,135,90,270,0];
+ if(p.type==='silver')return[180,225,135,45,315];
+ if(p.type==='pawn')return[180];
+ return[];
+}
+function makePiece(p,hold=false){
+ const div=document.createElement('div');
+ div.className=(hold?'holdPiece ':'piece ')+p.team+(p.prom?' prom':'');
+ legAngles(p).forEach(a=>{const l=document.createElement('div');l.className='leg d'+a;div.appendChild(l)});
+ const h=document.createElement('div');h.className='hat';const s=document.createElement('span');s.textContent=names[p.prom?'gold':p.type];h.appendChild(s);div.appendChild(h);
+ return div;
+}
+function possible(x,y){
+ const p=board[y][x];if(!p)return[];
+ return dirs(p).map(([dx,dy])=>[x+dx,y+dy]).filter(([nx,ny])=>nx>=0&&nx<W&&ny>=0&&ny<H).filter(([nx,ny])=>!board[ny][nx]||board[ny][nx].team!==p.team);
+}
+function hasUnpromotedPawnOnFile(team,x){
+ for(let yy=0; yy<H; yy++){
+  const p=board[yy][x];
+  if(p && p.team===team && p.type==='pawn' && !p.prom) return true;
+ }
+ return false;
+}
+function canDrop(team,type,x,y){
+ if(board[y][x])return false;
+ if(type==='pawn'){
+  if((team==='tako'&&y===0)||(team==='ika'&&y===H-1))return false;
+  if(hasUnpromotedPawnOnFile(team,x))return false;
+ }
+ return true;
+}
+function render(){
+ const b=document.getElementById('board');b.innerHTML='';
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const c=document.createElement('div');c.className='cell '+(y<2?'enemy':y>3?'self':'');
+  if(legal.some(m=>m[0]===x&&m[1]===y))c.classList.add('move');
+  c.onclick=()=>cellClick(x,y);c.innerHTML='<div class="coord">'+coordView(x,y)+'</div>';
+  const p=board[y][x];if(p){const d=makePiece(p);if(selected&&selected.x===x&&selected.y===y)d.classList.add('selected');c.appendChild(d)}
+  b.appendChild(c);
+ }
+ document.getElementById('turn').innerHTML='<b>手番：</b>'+(turn==='tako'?'タコ（あなた）':'イカ（AI）');
+ renderDai('ika');renderDai('tako');
+}
+function renderDai(team){
+ const el=document.getElementById(team+'Dai');el.innerHTML='<div class="daiTitle">'+(team==='tako'?'タコ駒台':'イカ駒台')+'</div>';
+ if(hands[team].length===0){const e=document.createElement('div');e.className='empty';e.textContent='';el.appendChild(e);return}
+ hands[team].forEach((hp,i)=>{const p=makePiece({team,type:hp.type,prom:false},true);if(team==='tako'&&dropIndex===i)p.classList.add('active');if(team==='tako')p.onclick=()=>selectDrop(i);el.appendChild(p)});
+}
+function selectDrop(i){
+ if(turn!=='tako')return;selected=null;dropIndex=i;legal=[];
+ const t=hands.tako[i].type;for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(canDrop('tako',t,x,y))legal.push([x,y]);
+ statusText='';msg(statusText);render();
+}
+function cellClick(x,y){
+ if(turn!=='tako')return;
+ if(dropIndex!==null){const t=hands.tako[dropIndex].type;if(canDrop('tako',t,x,y)){dropPiece('tako',dropIndex,x,y);return}}
+ const p=board[y][x];
+ if(selected){if(legal.some(m=>m[0]===x&&m[1]===y)){movePiece(selected.x,selected.y,x,y,true);return}selected=null;legal=[]}
+ if(p&&p.team==='tako'){selected={x,y};legal=possible(x,y);statusText='タコ、'+pieceRead(p)+'を選びました。';msg(statusText);render()}
+ else msg('');
+}
+function maybePromote(p,ny){if((p.type==='silver'||p.type==='pawn')&&((p.team==='tako'&&ny<=1)||(p.team==='ika'&&ny>=4)))p.prom=true}
+function movePiece(x,y,nx,ny,human){
+ const p=board[y][x],before=pieceName(p),cap=board[ny][nx];let capText='';
+ if(cap){
+  if(cap.type==='king'){statusText=(p.team==='tako'?'負けました。':'詰みです。ありがとうございました。');board[ny][nx]=p;board[y][x]=null;msg(statusText);render();speak(statusText);return}
+  hands[p.team].push({type:cap.type});capText='';
+ }
+ board[ny][nx]=p;board[y][x]=null;maybePromote(p,ny);
+ const after=pieceName(p),nari=(before!==after)?'成る':'';
+ statusText=kifuTeam(p.team)+' '+coordReadKifu(nx,ny)+' '+kifuPiece(p)+(nari?' '+nari:'');
+ turn=p.team==='tako'?'ika':'tako';selected=null;legal=[];dropIndex=null;msg(statusText);render();speak(statusText);
+ if(human)setTimeout(aiMove,800);
+}
+function dropPiece(team,index,x,y){
+ const item=hands[team].splice(index,1)[0];board[y][x]={team,type:item.type,prom:false};
+ statusText=kifuTeam(team)+' '+coordReadKifu(x,y)+' '+kifuPiece({type:item.type,prom:false})+' 打つ';
+ turn=team==='tako'?'ika':'tako';dropIndex=null;legal=[];msg(statusText);render();speak(statusText);
+ if(team==='tako')setTimeout(aiMove,800);
+}
+function valueType(t){
+ if(t==='king')return 20000;
+ if(t==='gold')return 650;
+ if(t==='silver')return 500;
+ if(t==='pawn')return 120;
+ return 0;
+}
+function allLegalMoves(team){
+ const moves=[];
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const p=board[y][x];
+  if(p&&p.team===team){
+   possible(x,y).forEach(([nx,ny])=>moves.push({x,y,nx,ny}));
+  }
+ }
+ hands[team].forEach((hp,i)=>{
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+   if(canDrop(team,hp.type,x,y)) moves.push({dropIndex:i,nx:x,ny:y});
+  }
+ });
+ return moves;
+}
+function cloneState(){
+ return {
+  board: board.map(r=>r.map(p=>p?{team:p.team,type:p.type,prom:p.prom}:null)),
+  hands: {tako:hands.tako.map(p=>({type:p.type})), ika:hands.ika.map(p=>({type:p.type}))}
+ };
+}
+function restoreState(s){
+ board=s.board.map(r=>r.map(p=>p?{team:p.team,type:p.type,prom:p.prom}:null));
+ hands={tako:s.hands.tako.map(p=>({type:p.type})), ika:s.hands.ika.map(p=>({type:p.type}))};
+}
+function applyMoveSim(team,m){
+ if(m.dropIndex!==undefined){
+  const item=hands[team].splice(m.dropIndex,1)[0];
+  board[m.ny][m.nx]={team:team,type:item.type,prom:false};
+  return;
+ }
+ const p=board[m.y][m.x];
+ const cap=board[m.ny][m.nx];
+ if(cap && cap.type!=='king') hands[p.team].push({type:cap.type});
+ board[m.ny][m.nx]=p; board[m.y][m.x]=null; maybePromote(p,m.ny);
+}
+function findKing(team){
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const p=board[y][x];
+  if(p&&p.team===team&&p.type==='king') return [x,y];
+ }
+ return null;
+}
+function squareAttackedBy(team,x,y){
+ for(let yy=0;yy<H;yy++)for(let xx=0;xx<W;xx++){
+  const p=board[yy][xx];
+  if(p&&p.team===team){
+   for(const [dx,dy] of dirs(p)){
+    if(xx+dx===x && yy+dy===y) return true;
+   }
+  }
+ }
+ return false;
+}
+function kingInCheck(team){
+ const k=findKing(team);
+ if(!k) return true;
+ return squareAttackedBy(team==='ika'?'tako':'ika',k[0],k[1]);
+}
+function safeMoves(team){
+ return allLegalMoves(team).filter(m=>{
+  const s=cloneState();
+  applyMoveSim(team,m);
+  const bad=kingInCheck(team);
+  restoreState(s);
+  return !bad;
+ });
+}
+function evaluate(){
+ const ik=findKing('ika'), tk=findKing('tako');
+ if(!ik) return -9999999;
+ if(!tk) return 9999999;
+
+ let score=0;
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const p=board[y][x];
+  if(!p) continue;
+  let v=valueType(p.type);
+  if(p.prom) v+=250;
+
+  // 中央・前進。ただし王は前進しすぎを強く罰する
+  v += (4-Math.abs(x-2))*12;
+  if(p.type!=='king'){
+    v += p.team==='ika' ? y*18 : (H-1-y)*18;
+  }else{
+    // イカ王は上側で守る。突撃禁止
+    if(p.team==='ika') v -= y*180;
+    else v -= (H-1-y)*120;
+  }
+
+  // ただで取られる位置を少し減点
+  if(squareAttackedBy(p.team==='ika'?'tako':'ika',x,y)) v-=valueType(p.type)*0.35;
+
+  score += p.team==='ika'?v:-v;
+ }
+ hands.ika.forEach(p=>score+=valueType(p.type)*0.9);
+ hands.tako.forEach(p=>score-=valueType(p.type)*0.9);
+
+ if(kingInCheck('tako')) score+=900;
+ if(kingInCheck('ika')) score-=1400;
+ return score;
+}
+function orderedMoves(team){
+ let ms=safeMoves(team);
+ if(!ms.length) ms=allLegalMoves(team);
+ return ms.map(m=>{
+  let sc=0;
+  if(m.dropIndex===undefined){
+    const p=board[m.y][m.x], cap=board[m.ny][m.nx];
+    if(cap) sc+=valueType(cap.type)*10;
+    if((p.type==='pawn'||p.type==='silver') && ((team==='ika'&&m.ny>=4)||(team==='tako'&&m.ny<=1)) && !p.prom) sc+=800;
+    if(p.type==='king') sc-=500;
+  }else{
+    const hp=hands[team][m.dropIndex];
+    sc+=valueType(hp.type);
+  }
+  return {m,sc};
+ }).sort((a,b)=>b.sc-a.sc).map(o=>o.m);
+}
+function minimax(depth, alpha, beta, maximizing){
+ const team=maximizing?'ika':'tako';
+ const ik=findKing('ika'), tk=findKing('tako');
+ if(depth===0 || !ik || !tk) return evaluate();
+
+ const moves=orderedMoves(team).slice(0,18); // 速度対策
+ if(!moves.length) return evaluate() + (maximizing?-500:500);
+
+ if(maximizing){
+  let best=-Infinity;
+  for(const m of moves){
+   const s=cloneState();
+   applyMoveSim(team,m);
+   const val=minimax(depth-1,alpha,beta,false);
+   restoreState(s);
+   if(val>best) best=val;
+   if(best>alpha) alpha=best;
+   if(beta<=alpha) break;
+  }
+  return best;
+ }else{
+  let best=Infinity;
+  for(const m of moves){
+   const s=cloneState();
+   applyMoveSim(team,m);
+   const val=minimax(depth-1,alpha,beta,true);
+   restoreState(s);
+   if(val<best) best=val;
+   if(best<beta) beta=best;
+   if(beta<=alpha) break;
+  }
+  return best;
+ }
+}
+function aiMove(){
+ if(turn!=='ika')return;
+ let moves=orderedMoves('ika');
+ if(!moves.length){statusText='負けました。';msg(statusText);render();speak(statusText);return}
+
+ // 王を取れる手は即実行
+ for(const m of moves){
+  if(m.dropIndex===undefined){
+   const cap=board[m.ny][m.nx];
+   if(cap&&cap.team==='tako'&&cap.type==='king'){
+    movePiece(m.x,m.y,m.nx,m.ny,false);return;
+   }
+  }
+ }
+
+ let best=null, bestScore=-Infinity;
+ for(const m of moves.slice(0,22)){
+  const s=cloneState();
+  applyMoveSim('ika',m);
+  let val=minimax(4,-Infinity,Infinity,false);
+
+  // 王の突撃をさらに禁止
+  const ik=findKing('ika');
+  if(ik && ik[1]>=3) val-=1800;
+
+  restoreState(s);
+  if(val>bestScore){bestScore=val;best=m;}
+ }
+
+ if(best.dropIndex!==undefined)dropPiece('ika',best.dropIndex,best.nx,best.ny);
+ else movePiece(best.x,best.y,best.nx,best.ny,false);
+}
+function readBoard(){}
+function msg(t){document.getElementById('msg').textContent=t}
+function speak(t){
+ if(!('speechSynthesis' in window))return;
+ if(!t)return;
+ speechSynthesis.cancel();
+ setTimeout(()=>{
+   const u=new SpeechSynthesisUtterance(t);
+   u.lang='ja-JP';
+   u.rate=1.05;
+   u.pitch=1;
+   u.volume=1;
+   speechSynthesis.resume();
+   speechSynthesis.speak(u);
+ },120);
+}
+function resetGame(){initBoard();statusText='よろしくお願いします';msg(statusText);render();speak(statusText)}
+resetGame();
+</script>
+</body>
+</html>
